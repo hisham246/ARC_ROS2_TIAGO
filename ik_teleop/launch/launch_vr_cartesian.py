@@ -32,6 +32,9 @@ class LaunchArguments(LaunchArgumentsBase):
     translation_only: DeclareLaunchArgument = DeclareLaunchArgument(
         'translation_only', default_value='false',
         description='Keep the end effector orientation, follow only the controller position')
+    record_episodes: DeclareLaunchArgument = DeclareLaunchArgument(
+        'record_episodes', default_value='false',
+        description='Toggle on/off and stop robot also start/end episodes in episode_logger (record_demos.launch.py)')
     collision_guard: DeclareLaunchArgument = DeclareLaunchArgument(
         'collision_guard', default_value='true',
         description='Run the collision guard between the VR node and the impedance controller')
@@ -60,6 +63,7 @@ def start_nodes(context, *args, **kwargs):
         parameters=[{
             'use_sim_time': use_sim_time,
             'translation_only': ParameterValue(LaunchConfiguration('translation_only'), value_type=bool),
+            'record_episodes': ParameterValue(LaunchConfiguration('record_episodes'), value_type=bool),
             'output_topic': GUARD_INPUT_TOPIC if use_guard else CONTROLLER_TOPIC,
         }],
     )

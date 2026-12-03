@@ -27,6 +27,7 @@ from tf2_ros import Buffer, TransformListener, TransformException
 
 from custom_teleop_messages.msg import XRMod
 from custom_teleop_messages.srv import BoolTrigger
+from std_srvs.srv import Trigger
 
 
 def to_np(pose):
@@ -55,6 +56,8 @@ class VRCartesianTeleop(Node):
         self.declare_parameter('start_enabled', False)
         self.declare_parameter('output_topic', '')          # default: the controller's desired_pose
         self.declare_parameter('translation_only', False)   # keep the orientation, follow only the position
+        self.declare_parameter('record_episodes', False)    # mark episodes in episode_logger (see below)
+        self.declare_parameter('episode_logger', '/episode_logger')
         self.declare_parameter('debug_viz', True)           # publish RViz debug topics under ~/debug
         self.declare_parameter('trail_length', 300)         # points kept per trail
 
@@ -101,6 +104,15 @@ class VRCartesianTeleop(Node):
         self.origin = None          # pose at enable, centre of the clamp
         self.cmd = None             # slew-limited command
         self.last_tick = None
+
+        # Episode marking (tiago_pro_custom_controllers episode_logger), driven by the existing buttons:
+        # toggle on -> start, toggle off -> end_success, stop robot -> end_failure
+        self.record_episodes = self.get_parameter('record_episodes').value
+        self.episode_active = False
+        if self.record_episodes:
+            logger = self.get_parameter('episode_logger').value.rstrip('/')
+            self.episode_clients = {name: self.create_client(Trigger, f'{logger}/{name}')
+                                    for name in ('start', 'end_success', 'end_failure')}
 
         self.timer = self.create_timer(1.0 / rate, self.tick)
         if self.get_parameter('start_enabled').value:
@@ -152,12 +164,43 @@ class VRCartesianTeleop(Node):
         for trail in self.trails.values():
             trail.clear()
         self.get_logger().info(f'Enabled. Start pose {pos.round(3).tolist()} in {self.root_frame}.')
+        self.mark_episode('start')
 
     def disable(self, reason):
         if self.enabled:
             self.get_logger().info(f'Disabled ({reason}); the controller holds the last commanded pose.')
         self.enabled = False
         self.ref = None
+        if self.episode_active:
+            self.mark_episode('end_failure' if reason == 'stop_robot' else 'end_success')
+
+    # --- episode marking --------------------------------------------------------------------------
+    def mark_episode(self, name):
+        if not self.record_episodes:
+            return
+        client = self.episode_clients[name]
+        if not client.service_is_ready():
+            self.get_logger().error(f'Episode {name}: service {client.srv_name} not available '
+                                    '(is record_demos.launch.py running?)')
+            return
+        if name != 'start':
+            self.episode_active = False  # the logger ends the episode even if the reply is lost
+        future = client.call_async(Trigger.Request())
+        future.add_done_callback(lambda f, name=name: self.episode_reply(name, f))
+
+    def episode_reply(self, name, future):
+        try:
+            result = future.result()
+        except Exception as ex:  # noqa: BLE001
+            self.get_logger().error(f'Episode {name} failed: {ex}')
+            return
+        if name == 'start':
+            self.episode_active = result.success
+        if result.success:
+            self.get_logger().info(f'Episode {name}: {result.message}')
+        else:
+            # e.g. "not ready: ..." -- teleop keeps running, but this motion is NOT marked as an episode
+            self.get_logger().warn(f'Episode {name} REFUSED: {result.message}')
 
     # --- control loop ---------------------------------------------------------------------------
     def tick(self):
