@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction
 from launch.launch_description_sources import AnyLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -15,6 +15,8 @@ from tiago_pro_description.launch_arguments import TiagoProArgs
 
 CONTROLLER_TOPIC = '/cartesian_impedance_controller_right/desired_pose'
 GUARD_INPUT_TOPIC = '/vr_cartesian/desired_pose'
+GRIPPER_RIGHT_TOPIC = '/gripper_right_controller/joint_trajectory'
+GRIPPER_RIGHT_CLOSED = 0.95  # closed_angle in gripper_traj_passthrough/config/pal_gripper_right.yaml
 
 
 @dataclass(frozen=True)
@@ -35,6 +37,9 @@ class LaunchArguments(LaunchArgumentsBase):
     record_episodes: DeclareLaunchArgument = DeclareLaunchArgument(
         'record_episodes', default_value='false',
         description='Toggle on/off and stop robot also start/end episodes in episode_logger (record_demos.launch.py)')
+    gripper_closed: DeclareLaunchArgument = DeclareLaunchArgument(
+        'gripper_closed', default_value='false',
+        description='Keep the right gripper closed (tucked) and ignore the VR grip button')
     collision_guard: DeclareLaunchArgument = DeclareLaunchArgument(
         'collision_guard', default_value='true',
         description='Run the collision guard between the VR node and the impedance controller')
@@ -68,11 +73,23 @@ def start_nodes(context, *args, **kwargs):
         }],
     )
 
-    gripper = IncludeLaunchDescription(
-        AnyLaunchDescriptionSource(
-            os.path.join(
-                get_package_share_directory('gripper_traj_passthrough'),
-                'launch/tiago_gripper_passthrough.launch.xml')))
+    if str(read_launch_argument('gripper_closed', context)).lower() == 'true':
+        # no passthrough, so the grip button does nothing; hold the closed angle of
+        # gripper_traj_passthrough/config/pal_gripper_right.yaml. Re-sent at 1 Hz so the command
+        # is not lost if the controller is (re)started after this launch
+        gripper = ExecuteProcess(
+            cmd=['ros2', 'topic', 'pub', '-r', '1', GRIPPER_RIGHT_TOPIC,
+                 'trajectory_msgs/msg/JointTrajectory',
+                 '{joint_names: [gripper_right_finger_joint], '
+                 'points: [{positions: [' + str(GRIPPER_RIGHT_CLOSED) + '], '
+                 'time_from_start: {sec: 1}}]}'],
+            output='log')
+    else:
+        gripper = IncludeLaunchDescription(
+            AnyLaunchDescriptionSource(
+                os.path.join(
+                    get_package_share_directory('gripper_traj_passthrough'),
+                    'launch/tiago_gripper_passthrough.launch.xml')))
 
     actions = [bridge_node, teleop_node, gripper]
 
