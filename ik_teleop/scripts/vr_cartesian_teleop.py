@@ -17,6 +17,7 @@ Safety:
 
 import numpy as np
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.time import Time
 from geometry_msgs.msg import Point, Pose, PoseStamped, Vector3Stamped
@@ -343,11 +344,12 @@ def main():
     node = VRCartesianTeleop()
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():   # Ctrl-C under ros2 launch has already shut the context down
+            rclpy.shutdown()
 
 
 if __name__ == '__main__':
